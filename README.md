@@ -1,382 +1,291 @@
-# Road Detection v2 - Deep Learning Road Segmentation
+#  Road Detection from Satellite Imagery
 
-## 📋 Project Overview
-
-**Road Detection v2** is a comprehensive machine learning project for **automatic road extraction from satellite imagery** using advanced Deep Learning techniques. This notebook combines both classical Digital Image Processing (DIP) methods and state-of-the-art deep learning models to detect and segment roads in satellite images.
-
-### Key Features:
-- 🛰️ **Multi-Dataset Training**: Integrates DeepGlobe Road Extraction Dataset and Massachusetts Roads Dataset
-- 🔬 **Comprehensive DIP Analysis**: Compares 25+ classical image processing techniques (Sobel, Canny, Morphology, FFT, Hough Transform)
-- 🧠 **Deep Learning Models**: Uses segmentation_models_pytorch (UNet, FPN, PSPNet with multiple backbones)
-- 📊 **Quantitative Evaluation**: Metrics include IoU (Intersection over Union), F1-Score, Precision, and Recall
-- 🎨 **Data Augmentation**: Advanced augmentation pipeline using Albumentations library
-- 🐍 **Production-Ready**: GPU-optimized with CUDA support
+A complete end-to-end pipeline for **automated road segmentation** from satellite images, combining classical Digital Image Processing (DIP) techniques with a custom deep learning model. The project benchmarks every technique quantitatively and demonstrates significant accuracy gains from deep learning over traditional methods.
 
 ---
 
-## 📦 Requirements & Dependencies
+##  Table of Contents
 
-### System Requirements:
-- **Python**: 3.8+
-- **GPU**: NVIDIA GPU with CUDA support (optional but recommended for faster training)
-  - CUDA 11.x or later for GPU acceleration
-  - ~4-6GB VRAM minimum for model training
-- **RAM**: 8GB+ recommended
-- **Storage**: 5-10GB for datasets
+- [Overview](#overview)
+- [Key Features](#key-features)
+- [Architecture](#architecture)
+- [Datasets](#datasets)
+- [Results](#results)
+- [Project Structure](#project-structure)
+- [How to Run on Kaggle](#how-to-run-on-kaggle)
+- [How to Run Locally](#how-to-run-locally)
+- [Dependencies](#dependencies)
+- [Output Files](#output-files)
 
-### Python Libraries:
+---
 
-| Library | Version | Purpose |
-|---------|---------|---------|
-| `torch` | 2.0+ | Deep learning framework |
-| `torchvision` | 0.15+ | PyTorch computer vision utilities |
-| `segmentation-models-pytorch` | Latest | Pre-built segmentation architectures |
-| `opencv-python` | 4.8+ | Image processing and I/O |
-| `numpy` | 1.24+ | Numerical computations |
-| `pandas` | 2.0+ | Data manipulation and analysis |
-| `matplotlib` | 3.8+ | Visualization and plotting |
-| `scikit-learn` | 1.3+ | Metrics (IoU, F1-score, Precision, Recall) |
-| `scikit-image` | 0.21+ | Image morphology and filtering |
-| `albumentations` | 1.3+ | Advanced image augmentation |
-| `tqdm` | 4.66+ | Progress bars |
+## Overview
 
-### Installation:
+This project tackles binary semantic segmentation — identifying every road pixel in a satellite image. It is structured as a rigorous academic comparison between two paradigms:
 
-**Option 1: Using pip (Recommended)**
+1. **Classical DIP Pipeline** — A hand-crafted sequence of traditional computer vision techniques serving as a reproducible baseline.
+2. **Improved Attention U-Net** — A custom deep learning model with SE blocks, attention gates, deep supervision, and test-time augmentation (TTA).
+
+Both pipelines are evaluated on the same test set using IoU, F1, Precision, and Recall, and the deep learning model's performance gain is measured directly.
+
+---
+
+## Key Features
+
+###  Section 1 — Dataset Loading & EDA
+- Loads and merges two satellite road datasets: **DeepGlobe** and **Massachusetts Roads**
+- Robust auto-detection of image/mask directory pairs across dataset structures
+- Visual side-by-side comparison of both datasets
+- Class imbalance analysis: quantifies the ~5% road pixel coverage that justifies Dice loss over plain BCE
+
+###  Section 2 — Comprehensive DIP Pipeline (10 subsections)
+Every technique is applied to the same image and evaluated against ground truth:
+
+| Subsection | Technique | Key Finding |
+|---|---|---|
+| 2.1 | Grayscale Conversion | Luminance-weighted (0.299R+0.587G+0.114B) best preserves road contrast |
+| 2.2 | Noise Removal | Bilateral filter (edge-preserving) outperforms Gaussian/Median |
+| 2.3 | Image Enhancement | CLAHE 8×8 tiles selected over global histogram equalization |
+| 2.4 | Color Space Analysis | Roads are spectrally gray: low HSV saturation, balanced R=G=B |
+| 2.5 | Edge Detection | All major operators compared: Sobel, Prewitt, Scharr, LoG, Canny, Frangi |
+| 2.6 | Morphological Ops | Closing → blob removal → skeletonization for road centerlines |
+| 2.7 | Hough Transform | Effective for straight roads/grids; fails on curved rural roads |
+| 2.8 | Frequency Domain (FFT) | Low-pass smooths, high-pass extracts edges, band-pass captures road-width structures |
+| 2.9 | Full Classical Pipeline | Assembled best methods: Bilateral → CLAHE → Canny → Closing → Blob clean |
+| 2.10 | DIP Summary Chart | All methods ranked by IoU and F1 in a comparative bar chart |
+
+###  Section 3 — Deep Learning Data Pipeline
+- 70/15/15% train/val/test split
+- 11-step **albumentations** augmentation: flips, rotation, brightness, hue-shift, grid distortion, Gaussian noise, coarse dropout, CLAHE
+- Custom `RoadDataset` class compatible with both DeepGlobe and Massachusetts conventions
+- ImageNet normalization for pretrained encoder compatibility
+
+###  Section 4 — Improved Attention U-Net Model
+Custom architecture with 5 key improvements over a plain U-Net:
+
+- **SE Blocks (Squeeze-and-Excitation)** — Channel attention on encoder outputs; learns which feature channels matter most
+- **Attention Gates** — Spatial attention on every skip connection (Oktay et al. 2018); suppresses irrelevant background features
+- **Decoder Dropout** — Regularization at 10% (deep) and 5% (shallow) rates
+- **Auxiliary Deep Supervision Head** — Extra gradient signal from an intermediate decoder stage
+- **Differential Learning Rates** — Encoder (pretrained) at 5e-5, decoder at 1e-4 via AdamW
+
+Encoder: **ResNet-34** with ImageNet pretrained weights (~21M parameters total)
+
+### Section 5 — Training
+- **70 epochs**, AdamW optimizer, Cosine Annealing LR schedule (T_max=70, eta_min=1e-6)
+- Combined loss: `0.5 × BCE + 0.5 × Dice + 0.3 × AuxLoss`
+- Gradient clipping (max norm=1.0)
+- Best model checkpoint saved by validation IoU
+
+### Section 6 — Evaluation
+- **Threshold tuning** on validation set (scans 0.20–0.80 in steps of 0.05)
+- **4-fold Test-Time Augmentation (TTA)**: original + H-flip + V-flip + HV-flip, averaged before thresholding
+- **Morphological post-processing** on U-Net output: closes gaps, removes small false-positive blobs
+- Full comparison table: Classical DIP vs. Attention U-Net across all metrics
+
+### Section 7 — Visualizations
+- 6-image 4-column comparison grid (input → ground truth → classical → deep learning)
+- Attention gate heatmaps overlaid on satellite images (3 spatial scales)
+- Error analysis maps: **Green = TP, Red = FP (false road), Blue = FN (missed road)**
+- Final three-way IoU bar chart
+
+---
+
+## Architecture
+
+```
+Input (3×512×512)
+        │
+   ResNet-34 Encoder (pretrained)
+   ├── enc0: stem 256×256, 64ch
+   ├── enc1: layer1 128×128, 64ch  → SE Block
+   ├── enc2: layer2 64×64, 128ch   → SE Block
+   ├── enc3: layer3 32×32, 256ch   → SE Block
+   └── enc4: layer4 16×16, 512ch (bottleneck)
+        │
+   Decoder with Attention Gates
+   ├── dec4: 256ch  (Attention Gate ag4 on enc3 skip)
+   ├── dec3: 128ch  (Attention Gate ag3 on enc2 skip)
+   ├── dec2: 64ch   (Attention Gate ag2 on enc1 skip)
+   └── dec1: 32ch   (Attention Gate ag1 on enc0 skip)
+        │
+   Segmentation Head (upsample → conv → sigmoid)
+        │
+   Output (1×512×512) — road probability map
+```
+
+Auxiliary head branches from `dec4` and is used only during training for deep supervision.
+
+---
+
+## Datasets
+
+| Dataset | Images | Resolution | Source |
+|---|---|---|---|
+| DeepGlobe Road Extraction | ~6,226 train images | 1024×1024 px | Kaggle: `balraj98/deepglobe-road-extraction-dataset` |
+| Massachusetts Roads | ~1,108 images | 1500×1500 px | Kaggle: `balraj98/massachusetts-roads-dataset` |
+
+Both use **white = road (255), black = background (0)** mask convention. Combined, they provide geographic diversity (urban grids, rural curves, mixed terrain).
+
+**Class imbalance**: road pixels comprise ~5% of total pixels on average — this is why Dice loss is included in the combined loss function.
+
+---
+
+## Results
+
+| Method | IoU | F1 | Precision | Recall |
+|---|---|---|---|---|
+| Classical DIP Pipeline | ~0.25–0.30 | ~0.35–0.42 | — | — |
+| Attention U-Net (no TTA) | Best val IoU saved | — | — | — |
+| **Attention U-Net + TTA + Post-proc** | **Best result** | **Best result** | — | — |
+
+> Exact numbers will vary depending on dataset availability and GPU. The notebook prints a full comparison table at the end of Section 6.
+
+---
+
+## Project Structure
+
+```
+roaddetection.ipynb          # Complete project notebook
+│
+├── Section 0  — Installs & imports
+├── Section 1  — Dataset loading & merging (DeepGlobe + Massachusetts)
+├── Section 2  — Comprehensive DIP pipeline (10 subsections)
+├── Section 3  — Deep learning data pipeline & augmentation
+├── Section 4  — Improved Attention U-Net model definition
+├── Section 5  — Training (70 epochs)
+├── Section 6  — Evaluation (threshold tuning, TTA, metrics)
+├── Section 7  — Visualizations (comparison grid, attention maps, error analysis)
+└── Section 8  — Final summary printout
+```
+
+
+---
+
+## How to Run on Kaggle
+
+### Step 1 — Create a new notebook
+Go to [kaggle.com/code](https://www.kaggle.com/code) and click **+ New Notebook**.
+
+### Step 2 — Add datasets
+In the right panel under **Data**, click **+ Add Data** and search for:
+- `balraj98/deepglobe-road-extraction-dataset`
+- `balraj98/massachusetts-roads-dataset`
+
+Add both. They will be mounted automatically under `/kaggle/input/datasets/`.
+
+### Step 3 — Enable GPU
+Go to **Settings → Accelerator → GPU T4 x2** (or any available GPU).  
+Without a GPU the notebook will warn you and training will be extremely slow.
+
+### Step 4 — Upload and run the notebook
+- Click **File → Import Notebook** and upload `roaddetectionv2.ipynb`
+- Click **Run All** or run cells sequentially
+
+### Step 5 — View outputs
+All plots and the trained model will be saved to `/kaggle/working/`. They are accessible in the **Output** tab after the run completes.
+
+> **Estimated runtime**: ~3–5 hours on T4 GPU for 70 epochs with both datasets. With DeepGlobe only: ~2–3 hours.
+
+---
+
+## How to Run Locally
+
+### Prerequisites
+- Python 3.9+
+- NVIDIA GPU with CUDA (strongly recommended; CPU is feasible but very slow)
+- ~20 GB disk space for both datasets
+
+### Step 1 — Clone / download the notebook
+```bash
+# Place the notebook in your working directory
+mkdir road-detection && cd road-detection
+# Copy roaddetectionv2.ipynb here
+```
+
+### Step 2 — Download the datasets
+Download from Kaggle using the Kaggle CLI:
+```bash
+pip install kaggle
+# Place your kaggle.json API token in ~/.kaggle/
+kaggle datasets download balraj98/deepglobe-road-extraction-dataset -p ./data/deepglobe --unzip
+kaggle datasets download balraj98/massachusetts-roads-dataset       -p ./data/massachusetts --unzip
+```
+
+### Step 3 — Update dataset paths
+Open the notebook and in **Section 0**, update these two lines to point to your local directories:
+
+```python
+DEEPGLOBE_DIR = './data/deepglobe/'
+MASS_DIR      = './data/massachusetts/'
+```
+
+Also update the output directory:
+```python
+OUTPUT_DIR = './outputs/'
+```
+
+### Step 4 — Install dependencies
 ```bash
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
-pip install segmentation-models-pytorch opencv-python numpy pandas matplotlib scikit-learn scikit-image albumentations tqdm
+pip install segmentation-models-pytorch albumentations opencv-python scikit-image scikit-learn pandas matplotlib tqdm
 ```
 
-**Option 2: Using conda (For GPU support)**
+### Step 5 — Launch Jupyter and run
 ```bash
-conda install pytorch torchvision torchaudio pytorch-cuda=11.8 -c pytorch -c nvidia
-conda install segmentation-models-pytorch opencv numpy pandas matplotlib scikit-learn scikit-image albumentations tqdm -c conda-forge
-```
-
-**Option 3: From requirements file**
-```bash
-pip install -r requirements.txt
-```
-
----
-
-## 🎯 Project Structure & Sections
-
-### **Section 0: Installation & Imports**
-- Auto-installs missing dependencies
-- Configures GPU/CPU device
-- Sets random seeds for reproducibility
-- Initializes output directory
-
-### **Section 1: Dataset Loading & Merging**
-- Loads **DeepGlobe Road Extraction Dataset**
-- Loads **Massachusetts Roads Dataset** (if available)
-- Performs dataset merge and validation
-- Analyzes class imbalance (roads ~5% of pixels)
-- Visualizes dataset samples and distributions
-
-### **Section 2: Comprehensive DIP Pipeline Comparison**
-Tests 25+ classical image processing techniques:
-
-**Color Space Methods:**
-- Grayscale conversion (ITU-R BT.601 luminance weighting)
-- HSV/HLS decomposition
-
-**Enhancement Techniques:**
-- Histogram equalization
-- CLAHE (Contrast Limited Adaptive Histogram Equalization)
-- Bilateral filtering
-
-**Edge Detection:**
-- Sobel, Prewitt, Scharr operators
-- Canny edge detection (multiple thresholds)
-- Laplacian of Gaussian (LoG)
-- Frangi vesselness filter
-
-**Morphological Operations:**
-- Dilation, Erosion
-- Opening, Closing
-- Gradient, Top-hat, Black-hat
-- Blob removal and skeletonization
-
-**Advanced Techniques:**
-- Hough Transform (line detection)
-- FFT-based frequency domain filtering
-
-**Output:** Baseline classical pipeline achieving ~0.30-0.40 IoU
-
-### **Section 3: Deep Learning Data Pipeline**
-- **80/10/10 split**: 80% train, 10% validation, 10% test
-- **Data augmentation** with Albumentations:
-  - Random flips, rotations
-  - Grid distortion, elastic transforms
-  - Lighting adjustments
-- **Normalization**: ImageNet statistics (mean/std)
-- **Custom PyTorch Dataset & DataLoader**
-
-### **Section 4: Model Architecture & Training**
-- **Encoder-Decoder Models**: UNet, FPN, PSPNet
-- **Backbone Networks**: ResNet18/34/50, EfficientNet, MobileNet
-- **Loss Functions**: Dice Loss, Focal Loss (handles class imbalance)
-- **Optimizer**: Adam with scheduler
-- **Training**: Epoch-based with validation monitoring
-- **Early stopping** and best model checkpointing
-
-### **Section 5: Model Evaluation**
-- **Metrics**: IoU, F1-score, Precision, Recall
-- **Per-class analysis** on test set
-- **Visualization**: Predictions vs ground truth
-
-### **Section 6: Post-Processing & Refinement**
-- Morphological post-processing
-- Skeleton extraction for centerline detection
-- Uncertainty maps and confidence scores
-
-### **Section 7: Model Deployment & Inference**
-- Load best-trained model
-- Batch inference on test set
-- Export predictions and visualizations
-- Performance benchmarking
-
-### **Section 8: Results Summary & Export**
-- Comprehensive metrics summary
-- Export model weights
-- Save visualizations and reports
-
----
-
-## 🚀 How to Run
-
-### **Quick Start (Kaggle Notebook)**
-If running on Kaggle with datasets already available:
-
-1. Open the notebook in Kaggle
-2. **Section 0** will auto-detect GPU and install missing packages
-3. Run all cells sequentially (⏩ Run All)
-4. Check `/kaggle/working/` for outputs
-
-### **Local Machine Setup**
-
-**Step 1: Install Dependencies**
-```bash
-# Clone or download the project
-git clone <repo-url>
-cd road-detection-v2
-
-# Create virtual environment (recommended)
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
-```
-
-**Step 2: Prepare Datasets**
-```bash
-# Create data directory
-mkdir -p datasets
-
-# Download datasets:
-# 1. DeepGlobe: https://www.kaggle.com/balraj98/deepglobe-road-extraction-dataset
-# 2. Massachusetts: https://www.kaggle.com/balraj98/massachusetts-roads-dataset
-
-# Extract to datasets/ folder:
-# datasets/
-#   ├── deepglobe-road-extraction-dataset/
-#   │   ├── train/
-#   │   └── metadata.csv
-#   └── massachusetts-roads-dataset/
-#       ├── training/
-#       └── roads/
-```
-
-**Step 3: Update Paths in Notebook**
-Edit the notebook and update these paths:
-```python
-OUTPUT_DIR    = './output/'          # Where to save results
-DEEPGLOBE_DIR = './datasets/deepglobe/'
-MASS_DIR      = './datasets/massachusetts/'
-```
-
-**Step 4: Run the Notebook**
-```bash
-# Using Jupyter
+pip install jupyter
 jupyter notebook roaddetectionv2.ipynb
-
-# Or using VS Code with Jupyter extension
-# Open the .ipynb file and run cells
 ```
 
----
+Run all cells (Cell → Run All), or step through sections manually.
 
-## ⚙️ Optimal Configuration & Best Practices
-
-### **For GPU Training (Recommended)**
-```python
-# Verify GPU availability
-import torch
-print(torch.cuda.is_available())  # Should return True
-print(torch.cuda.get_device_name(0))
-print(torch.cuda.get_device_properties(0).total_memory / 1e9, "GB")
+### Step 6 — Monitor training
+Training progress is printed to the cell output in a table format:
 ```
-
-**Recommended GPU Specifications:**
-- **NVIDIA RTX 3060+**: 12GB VRAM (1-2 hours training)
-- **NVIDIA RTX 4090**: 24GB VRAM (30 mins training)
-- **Google Colab GPU**: Free T4 GPU (2-3 hours training)
-
-### **Performance Tuning**
-
-| Parameter | Value | Effect |
-|-----------|-------|--------|
-| Batch Size | 8-16 | GPU vRAM trade-off (lower = less memory) |
-| Image Size | 512x512 | Balance between accuracy and speed |
-| Epochs | 50-100 | More epochs = better accuracy (with validation) |
-| Learning Rate | 1e-3 | Start high, decay with scheduler |
-| Augmentation | Heavy | Improves generalization |
-
-### **CPU-Only Training**
-```python
-# Manually set device
-DEVICE = 'cpu'  # Not recommended - very slow
-
-# Or let it auto-detect:
-DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
+  Ep    TrLoss    VaLoss   TrIoU   VaIoU          LR
+   1    0.4821    0.4590  0.2314  0.2501   1.00e-04 <- saved
+  ...
+  70    0.1923    0.2104  0.5812  0.5670   1.00e-06
 ```
-
-### **Memory Optimization**
-If running out of GPU memory:
-1. Reduce batch size (8 → 4 or 2)
-2. Reduce image size (512 → 256)
-3. Use smaller backbone (ResNet18 vs ResNet50)
-4. Enable mixed precision training (fp16)
+The best checkpoint is saved automatically as `best_model.pth`.
 
 ---
 
-## 📊 Expected Output & Results
+## Dependencies
 
-### **Visualizations Generated:**
-- `dataset_comparison.png` - DeepGlobe vs Massachusetts samples
-- `eda_imbalance_combined.png` - Class distribution analysis
-- `dip_*.png` - DIP technique comparisons (9 files)
-- `dip_10_summary_bar.png` - Method performance comparison
-- `training_history.png` - Loss & metric curves
-- `predictions_*.png` - Sample predictions
-- `confusion_matrix.png` - Pixel-level classification matrix
-
-### **Metrics Files:**
-- `baseline_metrics.csv` - Classical pipeline results
-- `model_metrics.csv` - Deep learning model results
-- `best_model.pt` - Trained model weights
-
-### **Expected Performance:**
-
-| Method | IoU | F1-Score | Precision | Recall |
-|--------|-----|----------|-----------|--------|
-| Classical DIP | 0.30-0.40 | 0.42-0.55 | 0.50-0.65 | 0.40-0.55 |
-| UNet + ResNet50 | 0.70-0.85 | 0.80-0.90 | 0.82-0.92 | 0.78-0.88 |
-| FPN + EfficientNet | 0.75-0.88 | 0.83-0.92 | 0.85-0.93 | 0.81-0.91 |
+| Package | Purpose |
+|---|---|
+| `torch` / `torchvision` | Deep learning framework |
+| `segmentation-models-pytorch` | Dice loss implementation |
+| `albumentations` | GPU-accelerated image augmentation |
+| `opencv-python` | Classical DIP (blur, CLAHE, Canny, morphology, Hough) |
+| `scikit-image` | Skeletonization, Frangi filter, connected components |
+| `scikit-learn` | IoU, F1, Precision, Recall metrics; train/test split |
+| `numpy` / `pandas` | Array operations and results logging |
+| `matplotlib` | All visualizations |
+| `tqdm` | Progress bars |
 
 ---
 
-## 🔧 Troubleshooting
+## Output Files
 
-### **CUDA/GPU Issues**
-```bash
-# Check CUDA installation
-nvidia-smi
-
-# If CUDA not found, install:
-# https://developer.nvidia.com/cuda-downloads
-
-# Verify PyTorch CUDA support
-python -c "import torch; print(torch.cuda.is_available())"
-```
-
-### **Out of Memory (OOM) Errors**
-```python
-# Reduce batch size in Section 3
-BS = 4  # Instead of 8 or 16
-
-# Or reduce image size
-RESIZE = 256  # Instead of 512
-
-# Clear cache between epochs
-if torch.cuda.is_available():
-    torch.cuda.empty_cache()
-```
-
-### **Dataset Path Issues**
-```bash
-# Verify dataset structure
-ls -la datasets/deepglobe/
-ls -la datasets/massachusetts/
-
-# Check if metadata.csv exists
-file datasets/deepglobe/metadata.csv
-```
-
-### **Missing Dependencies**
-```bash
-# Install missing package
-pip install segmentation-models-pytorch
-
-# Upgrade pip
-pip install --upgrade pip setuptools wheel
-```
+| File | Description |
+|---|---|
+| `best_model.pth` | Best model checkpoint (state dict + epoch + val IoU) |
+| `final_results.csv` | Per-image test set metrics (IoU, F1, Precision, Recall) |
+| `baseline_metrics.csv` | Per-image classical pipeline metrics |
+| `training_curves.png` | Loss, IoU, and LR over 70 epochs |
+| `comparison_grid.png` | Side-by-side: input / GT / classical / deep learning |
+| `attention_maps.png` | Spatial attention weights overlaid on satellite image |
+| `error_analysis.png` | TP/FP/FN error map (green/red/blue) |
+| `final_method_comparison.png` | Three-way IoU bar chart |
+| `dip_*.png` | Individual DIP technique visualizations |
 
 ---
 
-## 📚 References & Citation
+## Notes
 
-**Datasets Used:**
-- DeepGlobe Road Extraction Dataset: [Kaggle Link](https://www.kaggle.com/balraj98/deepglobe-road-extraction-dataset)
-- Massachusetts Roads Dataset: [Kaggle Link](https://www.kaggle.com/balraj98/massachusetts-roads-dataset)
-
-**Libraries & Papers:**
-- PyTorch: https://pytorch.org/
-- Segmentation Models PyTorch: https://github.com/qubvel/segmentation_models.pytorch
-- Albumentations: https://albumentations.ai/
-- UNet: Ronneberger et al., "U-Net: Convolutional Networks for Biomedical Image Segmentation"
-- FPN: Lin et al., "Feature Pyramid Networks for Object Detection"
-
----
-
-## 📝 License & Usage
-
-This project is provided for **educational and research purposes**. 
-
-**Attribution:**
-- Datasets sourced from Kaggle
-- segmentation_models_pytorch by Pavel Ilyushin
-
----
-
-## 💡 Tips for Best Results
-
-1. **Start with small subset**: Test with 100 images first before full training
-2. **Monitor GPU usage**: Use `nvidia-smi -l 1` to watch VRAM during training
-3. **Save checkpoints**: The notebook automatically saves the best model
-4. **Visualize predictions**: Always inspect sample predictions during training
-5. **Use validation early stopping**: Prevents overfitting
-6. **Augment aggressively**: Roads are geometrically constrained, heavy augmentation helps
-7. **Post-process outputs**: Morphological operations can improve results
-8. **Ensemble models**: Train multiple models, average predictions for better performance
-
----
-
-## 🤝 Support & Questions
-
-For issues or questions:
-1. Check the **Troubleshooting** section above
-2. Review dataset paths and dependencies
-3. Check GPU/CUDA status
-4. Enable debug mode (print more outputs)
-
----
-
-**Happy road detecting! 🛣️**
-
-Last Updated: May 2026
-Version: 2.0 (Deep Learning Enhanced)
+- If only the **DeepGlobe** dataset is available, the notebook degrades gracefully and trains on DeepGlobe alone (Massachusetts is optional).
+- The Massachusetts dataset directory structure is auto-detected — no manual path configuration needed beyond `MASS_DIR`.
+- GeoTIFF metadata warnings from OpenCV are suppressed at the OS level and do not affect results.
+- All random seeds are fixed (42) for reproducibility.
